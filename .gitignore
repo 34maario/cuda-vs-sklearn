@@ -1,0 +1,19 @@
+# local notes and tools
+CLAUDE.local.md
+.claude/
+
+# datasets and binaries
+data/
+*.bin
+*.o
+*.exe
+bin/
+
+# python and notebooks
+__pycache__/
+.ipynb_checkpoints/
+.venv/
+
+# profiler output
+*.nsys-rep
+*.sqlite
