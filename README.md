@@ -14,4 +14,13 @@ The focus is on why some models gain more than others: memory-bound vs compute-b
 | k-NN | `KNeighborsClassifier` | Jorge Espuelas |
 | MLP (neural network) | `MLPClassifier` | Mario González |
 
+## Structure
+
+| Folder | Content |
+|---|---|
+| `common/` | error checking, timer and test kernel shared by all models |
+| `kmeans/`, `knn/`, `mlp/` | one folder per model |
+| `notebooks/` | Colab notebooks that compile and run the code |
+| `results/` | measured times and plots |
+
 *Work in progress: code, notebooks and results will be added here.*
