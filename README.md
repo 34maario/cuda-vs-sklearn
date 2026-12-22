@@ -10,7 +10,7 @@ The focus is on why some models gain more than others: memory-bound vs compute-b
 
 | Model | Compared with | Team member |
 |---|---|---|
-| K-means | `KMeans` | Ximo Grau |
+| K-means | `KMeans` | Joaquín Grau |
 | k-NN | `KNeighborsClassifier` | Jorge Espuelas |
 | MLP (neural network) | `MLPClassifier` | Mario González |
 
