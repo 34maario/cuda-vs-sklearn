@@ -17,3 +17,6 @@ __pycache__/
 # profiler output
 *.nsys-rep
 *.sqlite
+
+# timing runs with another tile size
+tile32/

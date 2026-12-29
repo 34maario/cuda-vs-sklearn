@@ -1,142 +1,194 @@
 // Trains the network in CUDA with the data saved by export_mnist.py.
-// Usage: ./train data/mnist
+// It trains once to warm up and then 5 times, and gives the median times.
+// Usage: ./train data/mnist basic|tiled|fused
 #include <algorithm>
 #include <chrono>
 #include "../common/binary_io.h"
-#include "kernels_basic.h"
+#include "steps.h"
+
+const int REPETITIONS = 5;
+
+// Data and settings, in CPU memory.
+struct Problem {
+    int n_train, n_test, n_in, n_hidden, n_out, batch, epochs;
+    float lr;
+    std::vector<float> X_train, X_test, W1, b1, W2, b2;
+    std::vector<int> y_train, y_test;
+};
+
+struct Result {
+    std::vector<double> losses;  // one per epoch
+    float accuracy;
+    double seconds;      // memory, copies and training
+    double gpu_seconds;  // only the epochs: kernels and the gaps between them
+};
+
+Problem read_problem(const std::string& folder)
+{
+    Problem p;
+    FILE* f = fopen((folder + "/config.txt").c_str(), "r");
+    if (f == nullptr ||
+        fscanf(f, "%d %d %d %d %d %d %d %f", &p.n_train, &p.n_test, &p.n_in, &p.n_hidden,
+               &p.n_out, &p.batch, &p.epochs, &p.lr) != 8) {
+        fprintf(stderr, "Cannot read %s/config.txt\n", folder.c_str());
+        exit(EXIT_FAILURE);
+    }
+    fclose(f);
+    p.X_train = read_file<float>(folder + "/X_train.bin", (size_t)p.n_train * p.n_in);
+    p.y_train = read_file<int>(folder + "/y_train.bin", p.n_train);
+    p.X_test = read_file<float>(folder + "/X_test.bin", (size_t)p.n_test * p.n_in);
+    p.y_test = read_file<int>(folder + "/y_test.bin", p.n_test);
+    p.W1 = read_file<float>(folder + "/W1.bin", p.n_in * p.n_hidden);
+    p.b1 = read_file<float>(folder + "/b1.bin", p.n_hidden);
+    p.W2 = read_file<float>(folder + "/W2.bin", p.n_hidden * p.n_out);
+    p.b2 = read_file<float>(folder + "/b2.bin", p.n_out);
+    return p;
+}
+
+void to_gpu(float* device, const std::vector<float>& host)
+{
+    CUDA_CHECK(cudaMemcpy(device, host.data(), host.size() * sizeof(float), cudaMemcpyHostToDevice));
+}
+
+void to_cpu(std::vector<float>& host, const float* device)
+{
+    CUDA_CHECK(cudaMemcpy(host.data(), device, host.size() * sizeof(float), cudaMemcpyDeviceToHost));
+}
 
 // Fraction of correct answers. The class with the highest probability is chosen on the CPU.
-float accuracy(const Net& net, const float* X, const int* y, const std::vector<int>& labels,
-               int batch, float* loss)
+float test_accuracy(const Net& net, const Problem& p, Version version)
 {
-    int n = labels.size();
+    float* d_X = copy_to_gpu(p.X_test);
+    int* d_y = copy_to_gpu(p.y_test);
+    float* d_loss = new_gpu_array(1);
+    std::vector<float> probs(p.batch * p.n_out);
     int correct = 0;
-    std::vector<float> probs(batch * net.n_out);
-    for (int start = 0; start < n; start += batch) {
-        int m = std::min(batch, n - start);
-        forward_basic(net, X + (size_t)start * net.n_in, y + start, m, loss);
-        CUDA_CHECK(cudaMemcpy(probs.data(), net.probs, m * net.n_out * sizeof(float),
-                              cudaMemcpyDeviceToHost));
+    for (int start = 0; start < p.n_test; start += p.batch) {
+        int m = std::min(p.batch, p.n_test - start);
+        forward(net, d_X + (size_t)start * p.n_in, d_y + start, m, d_loss, version);
+        to_cpu(probs, net.probs);
         for (int i = 0; i < m; i++) {
-            const float* p = &probs[i * net.n_out];
-            int best = std::max_element(p, p + net.n_out) - p;
-            if (best == labels[start + i]) correct++;
+            const float* row = &probs[i * p.n_out];
+            int best = std::max_element(row, row + p.n_out) - row;
+            if (best == p.y_test[start + i]) correct++;
         }
     }
-    return (float)correct / n;
+    CUDA_CHECK(cudaFree(d_X));
+    CUDA_CHECK(cudaFree(d_y));
+    CUDA_CHECK(cudaFree(d_loss));
+    return (float)correct / p.n_test;
+}
+
+// Trains from the initial weights of p.
+Result train(const Problem& p, Version version)
+{
+    Result result;
+    CudaTimer timer;
+    timer.create();
+    CUDA_CHECK(cudaDeviceSynchronize());
+    auto start_total = std::chrono::steady_clock::now();
+
+    float* d_X = copy_to_gpu(p.X_train);
+    int* d_y = copy_to_gpu(p.y_train);
+    Net net;
+    net.n_in = p.n_in;
+    net.n_hidden = p.n_hidden;
+    net.n_out = p.n_out;
+    alloc_net(net, p.batch);
+    to_gpu(net.W1, p.W1);
+    to_gpu(net.b1, p.b1);
+    to_gpu(net.W2, p.W2);
+    to_gpu(net.b2, p.b2);
+
+    int n_batches = (p.n_train + p.batch - 1) / p.batch;
+    float* d_losses = new_gpu_array(n_batches);  // one loss per batch, copied once per epoch
+    std::vector<float> batch_losses(n_batches);
+    double gpu_ms = 0.0;
+
+    for (int epoch = 0; epoch < p.epochs; epoch++) {
+        timer.start();
+        for (int b = 0; b < n_batches; b++) {
+            int start = b * p.batch;
+            int m = std::min(p.batch, p.n_train - start);  // the last batch is smaller
+            const float* X = d_X + (size_t)start * p.n_in;
+            const int* y = d_y + start;
+            forward(net, X, y, m, d_losses + b, version);
+            backward(net, X, y, m, version);
+            update_weights(net, p.lr);
+        }
+        gpu_ms += timer.stop_ms();
+
+        to_cpu(batch_losses, d_losses);
+        double sum = 0.0;
+        for (int b = 0; b < n_batches; b++)
+            sum += (double)batch_losses[b] * std::min(p.batch, p.n_train - b * p.batch);
+        result.losses.push_back(sum / p.n_train);
+    }
+
+    // The trained weights go back to the CPU, as in scikit-learn.
+    std::vector<float> W1(p.W1.size()), b1(p.b1.size()), W2(p.W2.size()), b2(p.b2.size());
+    to_cpu(W1, net.W1);
+    to_cpu(b1, net.b1);
+    to_cpu(W2, net.W2);
+    to_cpu(b2, net.b2);
+
+    std::chrono::duration<double> total = std::chrono::steady_clock::now() - start_total;
+    result.seconds = total.count();
+    result.gpu_seconds = gpu_ms / 1000;
+    result.accuracy = test_accuracy(net, p, version);
+
+    timer.destroy();
+    free_net(net);
+    CUDA_CHECK(cudaFree(d_X));
+    CUDA_CHECK(cudaFree(d_y));
+    CUDA_CHECK(cudaFree(d_losses));
+    return result;
 }
 
 int main(int argc, char** argv)
 {
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s folder\n", argv[0]);
+    if (argc != 3) {
+        fprintf(stderr, "Usage: %s folder basic|tiled|fused\n", argv[0]);
         return 1;
     }
-    std::string folder = argv[1];
+    std::string name = argv[2];
+    Version version = read_version(name);
 
-    int n_train, n_test, batch, epochs;
-    float lr;
-    Net net;
-    FILE* f = fopen((folder + "/config.txt").c_str(), "r");
-    if (f == nullptr ||
-        fscanf(f, "%d %d %d %d %d %d %d %f", &n_train, &n_test, &net.n_in, &net.n_hidden,
-               &net.n_out, &batch, &epochs, &lr) != 8) {
-        fprintf(stderr, "Cannot read %s/config.txt\n", folder.c_str());
-        return 1;
-    }
-    fclose(f);
-
-    FILE* out = fopen("results/cuda_loss.csv", "w");
-    FILE* summary = fopen("results/cuda_summary.csv", "w");
-    if (out == nullptr || summary == nullptr) {
+    FILE* curve = fopen(("results/cuda_" + name + "_loss.csv").c_str(), "w");
+    FILE* summary = fopen(("results/cuda_" + name + "_summary.csv").c_str(), "w");
+    if (curve == nullptr || summary == nullptr) {
         fprintf(stderr, "Cannot write in results/. Run it from the root of the repo.\n");
         return 1;
     }
+    Problem p = read_problem(argv[1]);
 
-    int w1 = net.n_in * net.n_hidden;
-    int w2 = net.n_hidden * net.n_out;
-    const size_t F = sizeof(float);
-    std::vector<float> X_train = read_file<float>(folder + "/X_train.bin", (size_t)n_train * net.n_in);
-    std::vector<int> y_train = read_file<int>(folder + "/y_train.bin", n_train);
-    std::vector<float> X_test = read_file<float>(folder + "/X_test.bin", (size_t)n_test * net.n_in);
-    std::vector<int> y_test = read_file<int>(folder + "/y_test.bin", n_test);
-    std::vector<float> W1 = read_file<float>(folder + "/W1.bin", w1);
-    std::vector<float> b1 = read_file<float>(folder + "/b1.bin", net.n_hidden);
-    std::vector<float> W2 = read_file<float>(folder + "/W2.bin", w2);
-    std::vector<float> b2 = read_file<float>(folder + "/b2.bin", net.n_out);
+    train(p, version);  // warm-up, not measured
 
-    CudaTimer timer;
-    timer.create();  // starts CUDA, which is slow, before measuring
-    CUDA_CHECK(cudaDeviceSynchronize());
-
-    // Total time: memory, copies and training. Reading the files is not included.
-    auto start_total = std::chrono::steady_clock::now();
-
-    float* d_X = copy_to_gpu(X_train);
-    int* d_y = copy_to_gpu(y_train);
-    alloc_net(net, batch);
-    CUDA_CHECK(cudaMemcpy(net.W1, W1.data(), w1 * F, cudaMemcpyHostToDevice));
-    CUDA_CHECK(cudaMemcpy(net.b1, b1.data(), net.n_hidden * F, cudaMemcpyHostToDevice));
-    CUDA_CHECK(cudaMemcpy(net.W2, W2.data(), w2 * F, cudaMemcpyHostToDevice));
-    CUDA_CHECK(cudaMemcpy(net.b2, b2.data(), net.n_out * F, cudaMemcpyHostToDevice));
-
-    int n_batches = (n_train + batch - 1) / batch;
-    float* d_losses = new_gpu_array(n_batches);  // one loss per batch, copied once per epoch
-    std::vector<float> batch_losses(n_batches);
-    std::vector<double> losses;
-    std::vector<float> epoch_ms;  // kernels and the gaps between them
-
-    for (int epoch = 0; epoch < epochs; epoch++) {
-        timer.start();
-        for (int b = 0; b < n_batches; b++) {
-            int start = b * batch;
-            int m = std::min(batch, n_train - start);  // the last batch is smaller
-            const float* X = d_X + (size_t)start * net.n_in;
-            const int* y = d_y + start;
-            forward_basic(net, X, y, m, d_losses + b);
-            backward_basic(net, X, y, m);
-            update_weights(net, lr);
-        }
-        epoch_ms.push_back(timer.stop_ms());
-
-        CUDA_CHECK(cudaMemcpy(batch_losses.data(), d_losses, n_batches * F, cudaMemcpyDeviceToHost));
-        double sum = 0.0;
-        for (int b = 0; b < n_batches; b++)
-            sum += (double)batch_losses[b] * std::min(batch, n_train - b * batch);
-        losses.push_back(sum / n_train);
+    Result r;
+    std::vector<double> seconds, gpu_seconds;
+    for (int i = 0; i < REPETITIONS; i++) {
+        r = train(p, version);
+        seconds.push_back(r.seconds);
+        gpu_seconds.push_back(r.gpu_seconds);
     }
-
-    CUDA_CHECK(cudaMemcpy(W1.data(), net.W1, w1 * F, cudaMemcpyDeviceToHost));
-    CUDA_CHECK(cudaMemcpy(b1.data(), net.b1, net.n_hidden * F, cudaMemcpyDeviceToHost));
-    CUDA_CHECK(cudaMemcpy(W2.data(), net.W2, w2 * F, cudaMemcpyDeviceToHost));
-    CUDA_CHECK(cudaMemcpy(b2.data(), net.b2, net.n_out * F, cudaMemcpyDeviceToHost));
-
-    std::chrono::duration<double> total = std::chrono::steady_clock::now() - start_total;
-
-    float* d_X_test = copy_to_gpu(X_test);
-    int* d_y_test = copy_to_gpu(y_test);
-    float acc = accuracy(net, d_X_test, d_y_test, y_test, batch, d_losses);
-
-    double gpu_seconds = 0.0;
-    for (float ms : epoch_ms) gpu_seconds += ms / 1000;
-    printf("ms per epoch:");
-    for (float ms : epoch_ms) printf(" %.1f", ms);
+    printf("%s, seconds of each run:", name.c_str());
+    for (double s : seconds) printf(" %.3f", s);
     printf("\nloss per epoch:");
-    for (double l : losses) printf(" %.4f", l);
-    printf("\ncuda: accuracy = %.4f, final loss = %.4f, time = %.2f s (GPU: %.2f s)\n",
-           acc, losses.back(), total.count(), gpu_seconds);
+    for (double l : r.losses) printf(" %.4f", l);
+
+    std::sort(seconds.begin(), seconds.end());
+    std::sort(gpu_seconds.begin(), gpu_seconds.end());
+    double median = seconds[REPETITIONS / 2];
+    double gpu_median = gpu_seconds[REPETITIONS / 2];
+    printf("\ncuda %s: accuracy = %.4f, final loss = %.4f, median time = %.3f s (GPU: %.3f s)\n",
+           name.c_str(), r.accuracy, r.losses.back(), median, gpu_median);
 
     // Same format as save_results in data.py, plus the GPU time.
-    fprintf(out, "epoch,loss\n");
-    for (int e = 0; e < epochs; e++) fprintf(out, "%d,%.6f\n", e + 1, losses[e]);
+    fprintf(curve, "epoch,loss\n");
+    for (int e = 0; e < p.epochs; e++) fprintf(curve, "%d,%.6f\n", e + 1, r.losses[e]);
     fprintf(summary, "accuracy,final_loss,seconds,gpu_seconds\n%.4f,%.6f,%.3f,%.3f\n",
-            acc, losses.back(), total.count(), gpu_seconds);
-    fclose(out);
+            r.accuracy, r.losses.back(), median, gpu_median);
+    fclose(curve);
     fclose(summary);
-
-    timer.destroy();
-    free_net(net);
-    for (float* p : {d_X, d_X_test, d_losses}) CUDA_CHECK(cudaFree(p));
-    for (int* p : {d_y, d_y_test}) CUDA_CHECK(cudaFree(p));
     return 0;
 }

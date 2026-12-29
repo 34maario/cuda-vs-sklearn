@@ -14,7 +14,8 @@ One hidden layer with ReLU, softmax with cross-entropy, and mini-batch SGD, all 
 | `export_data.py` | saves two batches, the weights and the NumPy results of one step in `data/` |
 | `export_mnist.py` | saves all of MNIST and the initial weights in `data/mnist` |
 | `net.h` | sizes and GPU memory of the network |
-| `kernels_basic.h` | forward, backward and SGD in CUDA |
+| `kernels.h` | the kernels of the network |
+| `steps.h` | forward, backward and SGD, in the three versions |
 | `test_utils.h` | code shared by the two tests |
 | `test_forward.cu` | compares the CUDA forward with NumPy |
 | `test_backward.cu` | compares the CUDA gradients and new weights with NumPy |
@@ -34,8 +35,8 @@ python mlp/export_data.py
 nvcc -O3 -std=c++17 -arch=sm_75 mlp/test_forward.cu -o bin/test_forward
 nvcc -O3 -std=c++17 -arch=sm_75 mlp/test_backward.cu -o bin/test_backward
 for batch in first_batch last_batch; do
-    ./bin/test_forward data/$batch
-    ./bin/test_backward data/$batch
+    ./bin/test_forward data/$batch basic
+    ./bin/test_backward data/$batch basic
 done
 ```
 
@@ -44,7 +45,13 @@ Train in CUDA:
 ```bash
 python mlp/export_mnist.py
 nvcc -O3 -std=c++17 -arch=sm_75 mlp/train.cu -o bin/train
-./bin/train data/mnist
+./bin/train data/mnist basic
 ```
 
-*The optimized version is work in progress.*
+The last argument of the tests and of `train` is the version:
+
+- `basic`: one thread per output element, reading from global memory
+- `tiled`: matrix multiplication with shared memory
+- `fused`: like `tiled`, with matmul, bias and ReLU in one kernel
+
+The tile is 16 x 16. Compile with `-DTILE=32` to try another size.

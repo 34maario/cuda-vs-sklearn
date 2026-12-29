@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include "../common/binary_io.h"
-#include "kernels_basic.h"
+#include "steps.h"
 
 // Largest error allowed, relative to the largest value of the array.
 const float TOLERANCE = 1e-5f;
+
+// The GPU needs some time to reach its full speed.
+const int WARM_UP = 1000;
 
 // One case saved by export_data.py, already in GPU memory.
 struct TestCase {

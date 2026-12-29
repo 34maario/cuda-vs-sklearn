@@ -1,22 +1,25 @@
 // Runs one training step in CUDA and compares the gradients and the new weights with NumPy.
-// Usage: ./test_backward data/first_batch
+// Usage: ./test_backward data/first_batch basic|tiled|fused
 #include "test_utils.h"
 
 int main(int argc, char** argv)
 {
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s folder\n", argv[0]);
+    if (argc != 3) {
+        fprintf(stderr, "Usage: %s folder basic|tiled|fused\n", argv[0]);
         return 1;
     }
+    Version version = read_version(argv[2]);
+    printf("%s, ", argv[2]);
     TestCase t = load_case(argv[1]);
     Net& net = t.net;
     int w1 = net.n_in * net.n_hidden;
     int w2 = net.n_hidden * net.n_out;
 
-    forward_basic(net, t.X, t.y, t.m, t.loss);
+    forward(net, t.X, t.y, t.m, t.loss, version);
 
     // warm-up, not measured
-    backward_basic(net, t.X, t.y, t.m);
+    for (int i = 0; i < WARM_UP; i++)
+        backward(net, t.X, t.y, t.m, version);
     CUDA_CHECK(cudaDeviceSynchronize());
 
     CudaTimer timer;
@@ -24,7 +27,7 @@ int main(int argc, char** argv)
     float times[5];
     for (int r = 0; r < 5; r++) {
         timer.start();
-        backward_basic(net, t.X, t.y, t.m);
+        backward(net, t.X, t.y, t.m, version);
         times[r] = timer.stop_ms();
     }
     timer.destroy();
