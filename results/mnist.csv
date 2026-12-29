@@ -1,0 +1,7 @@
+machine,version,accuracy,final_loss,seconds,gpu_seconds
+colab,sklearn,0.9714,0.093898,11.122534,
+colab,numpy,0.9714,0.093899,4.830317,
+colab,cuda_basic,0.9713,0.093906,0.652163,0.606552
+colab,cuda_tiled,0.9713,0.093906,0.620973,0.576318
+colab,cuda_fused,0.9713,0.093906,0.581459,0.536211
+laptop,sklearn,0.9709,0.093895,6.502672,

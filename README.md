@@ -23,4 +23,20 @@ The focus is on why some models gain more than others: memory-bound vs compute-b
 | `notebooks/` | Colab notebooks that compile and run the code |
 | `results/` | measured times and plots |
 
-*Work in progress.*
+## Results so far
+
+**MLP**, trained on MNIST for 10 epochs. Median of 5 runs, copies between CPU and GPU included:
+
+| Version | Time | Speedup |
+|---|---|---|
+| scikit-learn, Colab CPU (1 core, 2 threads) | 11.12 s | 1x |
+| CUDA, basic | 0.652 s | 17.1x |
+| CUDA, optimized | 0.581 s | 19.1x |
+
+All versions reach 97.1 % accuracy. The speedup depends on the CPU: compared with scikit-learn on a laptop with 8 cores (6.50 s), it is 11.2x. Details in [mlp/README.md](mlp/README.md).
+
+K-means and k-NN are work in progress.
+
+## How to run
+
+Open [the MLP notebook in Colab](https://colab.research.google.com/github/34maario/cuda-vs-sklearn/blob/mlp/notebooks/mlp_colab.ipynb), select a T4 GPU and run all the cells. It takes about 15 minutes.

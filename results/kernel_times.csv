@@ -1,0 +1,30 @@
+version,part,us_per_batch,gflops,gb_per_s_without_reuse,percent
+basic,X * W1,48.2,534.9,2139.6,33.3
+basic,"bias, ReLU",4.2,,,2.9
+basic,a1 * W2,5.2,62.8,251.2,3.6
+basic,"softmax, loss",6.0,,,4.1
+basic,other backward,9.8,,,6.8
+basic,d2 * W2^T,2.2,152.8,611.2,1.5
+basic,X^T * d1,34.5,753.1,3012.4,23.8
+basic,a1^T * d2,4.7,70.6,282.4,3.2
+basic,SGD,6.2,,,4.3
+basic,gaps,23.8,,,16.4
+tiled,X * W1,39.9,643.8,2575.2,31.2
+tiled,"bias, ReLU",4.0,,,3.1
+tiled,a1 * W2,4.9,66.5,266.0,3.8
+tiled,"softmax, loss",5.3,,,4.1
+tiled,other backward,9.3,,,7.3
+tiled,d2 * W2^T,2.0,160.0,640.0,1.6
+tiled,X^T * d1,37.4,686.2,2744.8,29.2
+tiled,a1^T * d2,5.4,60.6,242.4,4.2
+tiled,SGD,5.9,,,4.6
+tiled,gaps,13.8,,,10.8
+fused,X * W1,37.1,693.3,2773.2,30.9
+fused,a1 * W2,4.9,66.9,267.6,4.1
+fused,"softmax, loss",5.6,,,4.7
+fused,other backward,9.3,,,7.8
+fused,d2 * W2^T,2.1,160.0,640.0,1.8
+fused,X^T * d1,37.5,685.6,2742.4,31.3
+fused,a1^T * d2,5.4,60.2,240.8,4.5
+fused,SGD,5.9,,,4.9
+fused,gaps,12.1,,,10.1
