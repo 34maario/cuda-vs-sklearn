@@ -1,9 +1,7 @@
-import time
-
 import numpy as np
 
 import config
-from data import load_mnist, save_results
+from data import load_mnist, median_time, save_results
 
 
 def init_params(n_in, n_hidden, n_out, seed=0, dtype=np.float32):
@@ -74,13 +72,15 @@ def accuracy(params, X, y):
 
 if __name__ == "__main__":
     X_train, y_train, X_test, y_test = load_mnist(config.SEED)
-    params = init_params(784, config.HIDDEN, 10, config.SEED)
 
-    start = time.perf_counter()
-    losses = train(params, X_train, y_train, config.BATCH, config.LR, config.EPOCHS)
-    seconds = time.perf_counter() - start
+    def run():
+        params = init_params(784, config.HIDDEN, 10, config.SEED)
+        losses = train(params, X_train, y_train, config.BATCH, config.LR, config.EPOCHS)
+        return params, losses
+
+    (params, losses), seconds = median_time(run)
 
     acc = accuracy(params, X_test, y_test)
     save_results("numpy", losses, acc, seconds)
     print("loss per epoch:", " ".join(f"{l:.4f}" for l in losses))
-    print(f"numpy: accuracy = {acc:.4f}, final loss = {losses[-1]:.4f}, time = {seconds:.2f} s")
+    print(f"numpy: accuracy = {acc:.4f}, final loss = {losses[-1]:.4f}, median time = {seconds:.2f} s")

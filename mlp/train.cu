@@ -1,5 +1,5 @@
 // Trains the network in CUDA with the data saved by export_mnist.py.
-// It trains once to warm up and then 5 times, and gives the median times.
+// It trains for at least 1 second to warm up, then 5 times, and gives the median times.
 // Usage: ./train data/mnist basic|tiled|fused
 #include <algorithm>
 #include <chrono>
@@ -7,6 +7,7 @@
 #include "steps.h"
 
 const int REPETITIONS = 5;
+const double WARM_UP_SECONDS = 1.0;
 
 // Data and settings, in CPU memory.
 struct Problem {
@@ -162,7 +163,9 @@ int main(int argc, char** argv)
     }
     Problem p = read_problem(argv[1]);
 
-    train(p, version);  // warm-up, not measured
+    // Warm-up, not measured. Small problems need many runs.
+    double warm_up = 0.0;
+    while (warm_up < WARM_UP_SECONDS) warm_up += train(p, version).seconds;
 
     Result r;
     std::vector<double> seconds, gpu_seconds;
@@ -186,7 +189,7 @@ int main(int argc, char** argv)
     // Same format as save_results in data.py, plus the GPU time.
     fprintf(curve, "epoch,loss\n");
     for (int e = 0; e < p.epochs; e++) fprintf(curve, "%d,%.6f\n", e + 1, r.losses[e]);
-    fprintf(summary, "accuracy,final_loss,seconds,gpu_seconds\n%.4f,%.6f,%.3f,%.3f\n",
+    fprintf(summary, "accuracy,final_loss,seconds,gpu_seconds\n%.4f,%.6f,%.6f,%.6f\n",
             r.accuracy, r.losses.back(), median, gpu_median);
     fclose(curve);
     fclose(summary);

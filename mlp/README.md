@@ -20,6 +20,9 @@ One hidden layer with ReLU, softmax with cross-entropy, and mini-batch SGD, all 
 | `test_forward.cu` | compares the CUDA forward with NumPy |
 | `test_backward.cu` | compares the CUDA gradients and new weights with NumPy |
 | `train.cu` | trains on MNIST in CUDA and saves loss, accuracy and time in `results/` |
+| `benchmark.py` | times of scikit-learn and CUDA for several sizes |
+| `kernel_times.py` | time of each kernel, with `nsys` |
+| `plots.py` | draws the figures |
 
 ```bash
 python mlp/test_numpy.py
@@ -55,3 +58,15 @@ The last argument of the tests and of `train` is the version:
 - `fused`: like `tiled`, with matmul, bias and ReLU in one kernel
 
 The tile is 16 x 16. Compile with `-DTILE=32` to try another size.
+
+Benchmarks, after compiling `bin/train`:
+
+```bash
+python mlp/benchmark.py
+nvcc -O3 -std=c++17 -arch=sm_75 common/bench_matmul.cu -o bin/bench_matmul_16
+nvcc -O3 -std=c++17 -arch=sm_75 -DTILE=32 common/bench_matmul.cu -o bin/bench_matmul_32
+./bin/bench_matmul_16 > results/matmul_16.csv
+./bin/bench_matmul_32 > results/matmul_32.csv
+python mlp/kernel_times.py
+python mlp/plots.py
+```
