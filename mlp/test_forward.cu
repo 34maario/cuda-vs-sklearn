@@ -12,7 +12,7 @@ int main(int argc, char** argv)
     Net& net = t.net;
 
     // warm-up, not measured
-    forward_basic(net, t.X, t.y, t.m);
+    forward_basic(net, t.X, t.y, t.m, t.loss);
     CUDA_CHECK(cudaDeviceSynchronize());
 
     CudaTimer timer;
@@ -20,7 +20,7 @@ int main(int argc, char** argv)
     float times[5];
     for (int r = 0; r < 5; r++) {
         timer.start();
-        forward_basic(net, t.X, t.y, t.m);
+        forward_basic(net, t.X, t.y, t.m, t.loss);
         times[r] = timer.stop_ms();
     }
     timer.destroy();
@@ -29,7 +29,7 @@ int main(int argc, char** argv)
     bool ok = compare(t, "z1", net.z1, t.m * net.n_hidden);
     ok = compare(t, "a1", net.a1, t.m * net.n_hidden) && ok;
     ok = compare(t, "probs", net.probs, t.m * net.n_out) && ok;
-    ok = compare(t, "loss", net.loss, 1) && ok;
+    ok = compare(t, "loss", t.loss, 1) && ok;
 
     printf("median forward time = %.4f ms\n", times[2]);
     printf("%s\n", ok ? "PASS" : "FAIL");

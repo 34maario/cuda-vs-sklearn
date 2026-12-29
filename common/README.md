@@ -4,7 +4,7 @@ Code shared by the three models.
 
 - `cuda_utils.h`: `CUDA_CHECK` (stops with a message if a CUDA call fails) and `CudaTimer` (kernel time with `cudaEvent`).
 - `matmul.h`: basic matrix multiplication, one thread per output element, also with A or B transposed.
-- `binary_io.h`: reads binary files saved by NumPy with `tofile`, to CPU or GPU memory.
+- `binary_io.h`: reads binary files saved by NumPy with `tofile`, and copies them to the GPU.
 - `test_vector_add.cu`: small program to check that the compiler and the GPU work.
 
 ```bash

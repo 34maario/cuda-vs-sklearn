@@ -18,9 +18,9 @@ The focus is on why some models gain more than others: memory-bound vs compute-b
 
 | Folder | Content |
 |---|---|
-| `common/` | error checking, timer and test kernel shared by all models |
+| `common/` | error checking, timer, matrix multiplication and binary files, shared by all models |
 | `kmeans/`, `knn/`, `mlp/` | one folder per model |
 | `notebooks/` | Colab notebooks that compile and run the code |
 | `results/` | measured times and plots |
 
-*Work in progress: code, notebooks and results will be added here.*
+*Work in progress.*

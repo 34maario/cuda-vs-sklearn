@@ -15,19 +15,15 @@ struct TestCase {
     float lr;
     float* X;
     int* y;
+    float* loss;
     Net net;
 };
 
-inline float* load_floats(const std::string& folder, const char* name, int n)
+// Fills an array of the GPU with a file of the case.
+inline void load_weights(const TestCase& t, const char* name, float* device, int n)
 {
-    return (float*)load_to_gpu(folder + "/" + name + ".bin", n * sizeof(float));
-}
-
-inline float* new_gpu_array(int n)
-{
-    float* p;
-    CUDA_CHECK(cudaMalloc(&p, n * sizeof(float)));
-    return p;
+    std::vector<float> host = read_file<float>(t.folder + "/" + name + ".bin", n);
+    CUDA_CHECK(cudaMemcpy(device, host.data(), n * sizeof(float), cudaMemcpyHostToDevice));
 }
 
 inline TestCase load_case(const std::string& folder)
@@ -44,44 +40,30 @@ inline TestCase load_case(const std::string& folder)
     fclose(f);
     printf("%s: batch %d, network %d-%d-%d\n", folder.c_str(), t.m, net.n_in, net.n_hidden, net.n_out);
 
-    int w1 = net.n_in * net.n_hidden;
-    int w2 = net.n_hidden * net.n_out;
-
-    t.X = load_floats(folder, "X", t.m * net.n_in);
-    t.y = (int*)load_to_gpu(folder + "/y.bin", t.m * sizeof(int));
-    net.W1 = load_floats(folder, "W1", w1);
-    net.b1 = load_floats(folder, "b1", net.n_hidden);
-    net.W2 = load_floats(folder, "W2", w2);
-    net.b2 = load_floats(folder, "b2", net.n_out);
-
-    net.z1 = new_gpu_array(t.m * net.n_hidden);
-    net.a1 = new_gpu_array(t.m * net.n_hidden);
-    net.z2 = new_gpu_array(t.m * net.n_out);
-    net.probs = new_gpu_array(t.m * net.n_out);
-    net.loss = new_gpu_array(1);
-    net.d1 = new_gpu_array(t.m * net.n_hidden);
-    net.d2 = new_gpu_array(t.m * net.n_out);
-    net.dW1 = new_gpu_array(w1);
-    net.db1 = new_gpu_array(net.n_hidden);
-    net.dW2 = new_gpu_array(w2);
-    net.db2 = new_gpu_array(net.n_out);
+    t.X = copy_to_gpu(read_file<float>(folder + "/X.bin", t.m * net.n_in));
+    t.y = copy_to_gpu(read_file<int>(folder + "/y.bin", t.m));
+    t.loss = new_gpu_array(1);
+    alloc_net(net, t.m);
+    load_weights(t, "W1", net.W1, net.n_in * net.n_hidden);
+    load_weights(t, "b1", net.b1, net.n_hidden);
+    load_weights(t, "W2", net.W2, net.n_hidden * net.n_out);
+    load_weights(t, "b2", net.b2, net.n_out);
     return t;
 }
 
 inline void free_case(TestCase& t)
 {
-    Net& n = t.net;
-    for (float* p : {t.X, n.W1, n.b1, n.W2, n.b2, n.z1, n.a1, n.z2, n.probs, n.loss,
-                     n.d1, n.d2, n.dW1, n.db1, n.dW2, n.db2})
-        CUDA_CHECK(cudaFree(p));
+    free_net(t.net);
+    CUDA_CHECK(cudaFree(t.X));
     CUDA_CHECK(cudaFree(t.y));
+    CUDA_CHECK(cudaFree(t.loss));
 }
 
 // Returns true if all the elements are close to the ones saved by NumPy.
 inline bool compare(const TestCase& t, const char* name, const float* device, int n)
 {
-    std::vector<float> expected(n), result(n);
-    read_file(t.folder + "/" + name + ".bin", expected.data(), n * sizeof(float));
+    std::vector<float> expected = read_file<float>(t.folder + "/" + name + ".bin", n);
+    std::vector<float> result(n);
     CUDA_CHECK(cudaMemcpy(result.data(), device, n * sizeof(float), cudaMemcpyDeviceToHost));
 
     float largest = 0.0f;

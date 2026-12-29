@@ -2,15 +2,7 @@
 
 #include <cfloat>
 #include "../common/matmul.h"
-
-// Sizes and GPU pointers of the network.
-struct Net {
-    int n_in, n_hidden, n_out;
-    float *W1, *b1, *W2, *b2;             // weights
-    float *z1, *a1, *z2, *probs, *loss;   // results of the forward
-    float *d1, *d2;                       // error of the hidden and output layers
-    float *dW1, *db1, *dW2, *db2;         // gradients
-};
+#include "net.h"
 
 // Z (M x N): adds b[j] to column j.
 __global__ void add_bias(float* Z, const float* b, int M, int N)
@@ -101,8 +93,8 @@ __global__ void sgd(float* W, const float* dW, float lr, int n)
 // Blocks of 256 threads needed for n threads, rounded up.
 inline int blocks(int n) { return (n + 255) / 256; }
 
-// Forward of a batch of m samples.
-inline void forward_basic(const Net& net, const float* X, const int* y, int m)
+// Forward of a batch of m samples. Writes its mean loss in *loss.
+inline void forward_basic(const Net& net, const float* X, const int* y, int m, float* loss)
 {
     int hidden = m * net.n_hidden;
 
@@ -118,8 +110,8 @@ inline void forward_basic(const Net& net, const float* X, const int* y, int m)
     softmax<<<blocks(m), 256>>>(net.z2, net.probs, m, net.n_out);
     CUDA_CHECK(cudaGetLastError());
 
-    CUDA_CHECK(cudaMemset(net.loss, 0, sizeof(float)));
-    cross_entropy<<<blocks(m), 256>>>(net.probs, y, net.loss, m, net.n_out);
+    CUDA_CHECK(cudaMemset(loss, 0, sizeof(float)));
+    cross_entropy<<<blocks(m), 256>>>(net.probs, y, loss, m, net.n_out);
     CUDA_CHECK(cudaGetLastError());
 }
 

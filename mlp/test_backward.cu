@@ -13,7 +13,7 @@ int main(int argc, char** argv)
     int w1 = net.n_in * net.n_hidden;
     int w2 = net.n_hidden * net.n_out;
 
-    forward_basic(net, t.X, t.y, t.m);
+    forward_basic(net, t.X, t.y, t.m, t.loss);
 
     // warm-up, not measured
     backward_basic(net, t.X, t.y, t.m);
